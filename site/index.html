@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini-S3 · Distributed object storage</title>
+<meta name="description" content="Mini-S3: a distributed object store with content-addressed chunks, a consistent-hashing ring across 5 nodes, RF=3 / W=2 quorum replication, read repair, anti-entropy and garbage collection. Try the replication logic in your browser.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#top" aria-label="Mini-S3 home"><img src="favicon.svg" alt="" width="22" height="22"> Mini-S3</a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#sim">Simulator</a>
+      <a href="#decisions">Design</a>
+      <a href="#api">API</a>
+      <a href="#run">Run it</a>
+      <a class="gh" href="https://github.com/kalpitphogat/Distributed-Object-Storage-System">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <p class="eyebrow">Distributed object storage · TypeScript · NestJS</p>
+    <h1>Every object split, hashed, placed on a ring and stored three times.</h1>
+    <p class="lede">Mini-S3 is a distributed object store with core S3 semantics: PUT, GET and DELETE, multipart uploads, presigned URLs, versioning and range requests. Content-addressed chunks go to 5 storage nodes through a consistent-hashing ring, with quorum writes, checksum-verified reads, read repair, anti-entropy and garbage collection.</p>
+    <div class="cta">
+      <a class="btn primary" href="#sim">Try the replication simulator</a>
+      <a class="btn" href="https://github.com/kalpitphogat/Distributed-Object-Storage-System">View the code</a>
+    </div>
+    <ul class="stack" aria-label="Technology">
+      <li>TypeScript</li><li>NestJS</li><li>PostgreSQL</li><li>Redis</li><li>MinIO × 5</li><li>BullMQ</li><li>Next.js</li><li>Docker</li>
+    </ul>
+    <dl class="facts">
+      <div><dt>5</dt><dd>storage nodes</dd></div>
+      <div><dt>150</dt><dd>virtual nodes each</dd></div>
+      <div><dt>RF=3</dt><dd>replicas per chunk</dd></div>
+      <div><dt>W=2</dt><dd>acks to commit a write</dd></div>
+      <div><dt>8 MB</dt><dd>chunk size</dd></div>
+    </dl>
+  </section>
+
+  <section id="how" class="wrap block">
+    <h2>What happens on a PUT</h2>
+    <ol class="steps">
+      <li><b>Chunk.</b> The body is cut into 8 MB chunks.</li>
+      <li><b>Hash.</b> Each chunk is named by its SHA-256, so identical bytes are stored once (deduplication).</li>
+      <li><b>Place.</b> SHA-1 of that name picks a point on the ring; walking clockwise gives 3 distinct physical nodes.</li>
+      <li><b>Replicate.</b> All 3 writes go out in parallel; the write succeeds once 2 nodes acknowledge (W=2).</li>
+      <li><b>Commit.</b> A manifest records the version and its chunk list; only then do chunks gain references.</li>
+    </ol>
+    <p class="note">Reads need just one replica (R=1): the bytes are re-hashed and must match their SHA-256 name, so a bad copy is caught locally and repaired from a good one. A BullMQ worker runs anti-entropy every 15 minutes and mark-and-sweep GC every hour.</p>
+  </section>
+
+  <section id="sim" class="block sim-section">
+    <div class="wrap">
+      <h2>Replication simulator</h2>
+      <p class="sub">This runs Mini-S3's placement, replication and repair logic in your browser. Ring positions use the same SHA-1 hashing and node names as the real cluster (<code>http://minio-1:9000</code> … <code>-5</code>, 150 virtual nodes each), so a chunk lands on the same 3 nodes the real server would pick. Nothing you type leaves this page.</p>
+
+      <div class="sim">
+        <div class="panel ring-panel">
+          <div class="panel-h"><h3>Hash ring</h3><span class="muted small" id="ring-meta">750 virtual nodes</span></div>
+          <svg id="ring" viewBox="0 0 400 400" role="img" aria-labelledby="ring-title"><title id="ring-title">Consistent-hashing ring: 750 virtual nodes coloured by physical node, with stored chunks as dots</title></svg>
+          <p class="muted small" id="ring-hint">Select a chunk to see where its replicas live.</p>
+          <div class="rebalance">
+            <button class="btn small" id="sixth">What if a 6th node joins?</button>
+            <p class="small" id="sixth-out" aria-live="polite"></p>
+          </div>
+        </div>
+
+        <div class="panel ctrl-panel">
+          <div class="panel-h"><h3>Client</h3><span class="muted small">bucket: <code>demo</code></span></div>
+          <form id="put-form" class="put">
+            <label for="key">Key</label>
+            <input id="key" name="key" value="notes.txt" autocomplete="off" spellcheck="false" maxlength="60">
+            <label for="body">Content</label>
+            <textarea id="body" name="body" rows="4" spellcheck="false">Distributed systems are about what happens when things fail.</textarea>
+            <div class="row">
+              <label class="inline" for="chunk">Chunk size</label>
+              <select id="chunk">
+                <option value="32" selected>32 B (demo, so text spans several chunks)</option>
+                <option value="8388608">8 MB (the real size)</option>
+              </select>
+            </div>
+            <div class="row">
+              <button class="btn primary" type="submit">PUT object</button>
+              <label class="btn file">Upload a file<input id="file" type="file"></label>
+            </div>
+          </form>
+          <div class="ops">
+            <button class="btn small" id="corrupt" title="Flip a byte in one stored replica">Corrupt a replica</button>
+            <button class="btn small" id="ae">Run anti-entropy</button>
+            <button class="btn small" id="gc">Run GC</button>
+            <button class="btn small ghost" id="reset">Reset</button>
+          </div>
+          <h4>Objects</h4>
+          <ul id="objects" class="objects"><li class="muted small">No objects yet. PUT one above.</li></ul>
+          <div id="readout" class="readout" hidden></div>
+        </div>
+      </div>
+
+      <div class="nodes" id="nodes" aria-label="Storage nodes"></div>
+
+      <div class="panel log-panel">
+        <div class="panel-h"><h3>Event log</h3><button class="btn small ghost" id="clear-log">Clear</button></div>
+        <ol id="log" class="log" aria-live="polite"></ol>
+      </div>
+      <p class="muted small sim-note">Simplifications: GC skips the real 1-hour grace period, and the background jobs run when you press their buttons instead of every 15 minutes and every hour. Redis caching, auth and throttling are left out.</p>
+    </div>
+  </section>
+
+  <section id="decisions" class="wrap block">
+    <h2>Design decisions</h2>
+    <div class="table">
+      <table>
+        <thead><tr><th>Choice</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>Content-addressed chunks (SHA-256)</td><td>The hash is the identity: identical bytes are stored once, and every read is verified against its name.</td></tr>
+          <tr><td>Consistent hashing, 150 virtual nodes</td><td>Smooth load spread; when membership changes only about 1/(N+1) of keys move.</td></tr>
+          <tr><td>RF=3, W=2</td><td>Survives one node loss with no unavailability, without waiting for the slowest replica.</td></tr>
+          <tr><td>R=1 with local hash check</td><td>No read quorum needed: re-hashing the bytes proves they are correct.</td></tr>
+          <tr><td>Chunk rows start at ref_count 0</td><td>Crash safety: if the manifest transaction rolls back, GC reclaims the orphan after a 1-hour grace period.</td></tr>
+          <tr><td>Ring snapshot cached in Redis (5 min TTL)</td><td>Every API instance maps a chunk to the same 3 nodes.</td></tr>
+          <tr><td>Versioning with delete markers</td><td>S3 semantics; restoring an old version is zero-copy.</td></tr>
+          <tr><td>Presigned URLs with HMAC-SHA256</td><td>Timing-safe comparison and absolute expiry.</td></tr>
+          <tr><td>Chunk keys <code>sha256/ab/cd/abcd…</code></td><td>Two-level hex prefix spreads objects evenly across MinIO.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="api" class="wrap block">
+    <h2>API</h2>
+    <div class="api-grid">
+      <div><h3>Objects</h3><ul class="api">
+        <li><code>PUT /buckets/:b/objects/:key</code> upload</li>
+        <li><code>GET /buckets/:b/objects/:key</code> download, <code>Range:</code> → 206</li>
+        <li><code>GET …?versions</code> version history</li>
+        <li><code>PUT …?versionId=X&amp;restore=true</code> restore</li>
+        <li><code>DELETE /buckets/:b/objects/:key</code> delete marker</li>
+      </ul></div>
+      <div><h3>Multipart</h3><ul class="api">
+        <li><code>POST …?uploads</code> initiate</li>
+        <li><code>PUT …?uploadId=X&amp;partNumber=N</code> part</li>
+        <li><code>POST …?uploadId=X</code> complete</li>
+        <li><code>DELETE …?uploadId=X</code> abort</li>
+      </ul></div>
+      <div><h3>Buckets &amp; auth</h3><ul class="api">
+        <li><code>PUT /buckets/:name</code> create</li>
+        <li><code>PUT /buckets/:name/versioning</code></li>
+        <li><code>PUT /buckets/:name/lifecycle</code></li>
+        <li><code>POST /auth/keys</code> access key</li>
+        <li><code>GET /presign?…</code> presigned URL</li>
+      </ul></div>
+      <div><h3>Admin</h3><ul class="api">
+        <li><code>GET /admin/nodes</code> node health, replica counts</li>
+        <li><code>GET /admin/gc/stats</code> orphaned chunks and bytes</li>
+        <li><code>GET /admin/buckets</code> bucket stats</li>
+        <li>Next.js admin console on <code>:3001</code></li>
+      </ul></div>
+    </div>
+  </section>
+
+  <section id="run" class="wrap block">
+    <h2>Run the real thing</h2>
+    <p>The full system is 10 containers: PostgreSQL, Redis, 5 MinIO nodes, the API, the BullMQ worker and the admin console.</p>
+<pre><code>git clone https://github.com/kalpitphogat/Distributed-Object-Storage-System.git
+cd Distributed-Object-Storage-System/infra
+docker compose up --build -d
+
+curl http://localhost:3000/health     # API
+open http://localhost:3001            # admin console</code></pre>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Mini-S3 by <a href="https://github.com/kalpitphogat">kalpitphogat</a> · <a href="https://github.com/kalpitphogat/Distributed-Object-Storage-System">Source on GitHub</a> · MIT License</p>
+</footer>
+<script src="sim.js" type="module"></script>
+</body>
+</html>
